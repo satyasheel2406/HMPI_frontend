@@ -33,7 +33,7 @@ class HMPICalculator {
             fe: { name: "Iron", symbol: "Fe", description: "Essential nutrient but can affect taste and appearance of water.", sources: "Natural occurrence, pipes, industrial processes", healthEffects: "Generally not harmful, but can cause staining" },
             mn: { name: "Manganese", symbol: "Mn", description: "Essential in trace amounts but neurotoxic in excess.", sources: "Natural occurrence, industrial processes, mining", healthEffects: "Neurological problems, movement disorders" },
         }
-        this.API_BASE =  "http://localhost:5001/api";
+        this.API_BASE =  "https://hmpi-backend.onrender.com/api";
         this.init()
     }
     // ================= Backend API Methods =================
