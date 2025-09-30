@@ -33,7 +33,7 @@ class HMPICalculator {
             fe: { name: "Iron", symbol: "Fe", description: "Essential nutrient but can affect taste and appearance of water.", sources: "Natural occurrence, pipes, industrial processes", healthEffects: "Generally not harmful, but can cause staining" },
             mn: { name: "Manganese", symbol: "Mn", description: "Essential in trace amounts but neurotoxic in excess.", sources: "Natural occurrence, industrial processes, mining", healthEffects: "Neurological problems, movement disorders" },
         }
-        this.API_BASE = "https://hmpi-backend.onrender.com/api";
+        this.API_BASE =  "http://localhost:5001/api";
         this.init()
     }
     // ================= Backend API Methods =================
@@ -399,13 +399,15 @@ async handleManualSubmit() {
         const value = formData.get(metal);
         metalConcentrations[metal] = value ? parseFloat(value) : 0;
     });
+
     if (!this.validateMetalData(metalConcentrations)) {
         this.showToast("error", "Please enter valid metal concentrations");
         return;
     }
+
     const result = this.calculateHMPI(metalConcentrations);
     const sample = {
-        id: Date.now(),
+        id: Date.now(), // Temporary ID for the frontend
         name: formData.get("sampleName") || `Sample ${this.samples.length + 1}`,
         latitude: formData.get("latitude") ? parseFloat(formData.get("latitude")) : null,
         longitude: formData.get("longitude") ? parseFloat(formData.get("longitude")) : null,
@@ -414,44 +416,85 @@ async handleManualSubmit() {
         timestamp: new Date().toISOString(),
     };
 
-    this.samples = [sample];
-    this.updateDashboard();
+    // Correctly add the new sample to the existing array
+    this.samples.push(sample);
+    this.updateDashboard(); // Update the UI immediately for a responsive feel
 
     const token = localStorage.getItem("hmpi-token");
     if (token) {
-        await this.addSample(sample, token);   // save to backend
+        try {
+            // Save to the backend
+            const savedSample = await this.addSample(sample, token);
+
+            // Optional: Update the sample's ID with the permanent one from the database
+            // This assumes your backend returns the saved object with a new ID (e.g., `_id`)
+            const sampleInArray = this.samples.find(s => s.id === sample.id);
+            if (sampleInArray && savedSample._id) {
+                sampleInArray.id = savedSample._id;
+            }
+            
+        } catch (error) {
+            console.error("Failed to save sample to backend:", error);
+            this.showToast("error", "Failed to save sample. It will be removed.");
+
+            // If the save fails, remove the sample from the UI to avoid data inconsistency
+            this.samples = this.samples.filter(s => s.id !== sample.id);
+        }
     }
+
+    // Redraw everything to ensure consistency after backend operations
+    this.updateDashboard();
 
     this.showToast("success", `HMPI calculated: ${Math.round(result.hmpi * 100)} (${result.category.toUpperCase()})`);
+    document.getElementById("manual-form").reset(); // Clear form on success
 }
+    async addSampleToDataset() {
+    const formData = new FormData(document.getElementById("manual-form"));
+    const metalConcentrations = {};
+    ["cd", "pb", "cr", "ni", "cu", "zn", "fe", "mn"].forEach(metal => {
+        const value = formData.get(metal);
+        metalConcentrations[metal] = value ? parseFloat(value) : 0;
+    });
 
-
-    addSampleToDataset() {
-        const formData = new FormData(document.getElementById("manual-form"));
-        const metalConcentrations = {};
-        ["cd", "pb", "cr", "ni", "cu", "zn", "fe", "mn"].forEach(metal => {
-            const value = formData.get(metal);
-            metalConcentrations[metal] = value ? parseFloat(value) : 0;
-        });
-        if (!this.validateMetalData(metalConcentrations)) {
-            this.showToast("error", "Please enter valid metal concentrations");
-            return;
-        }
-        const result = this.calculateHMPI(metalConcentrations);
-        const sample = {
-            id: Date.now(),
-            name: formData.get("sampleName") || `Sample ${this.samples.length + 1}`,
-            latitude: formData.get("latitude") ? parseFloat(formData.get("latitude")) : null,
-            longitude: formData.get("longitude") ? parseFloat(formData.get("longitude")) : null,
-            metals: metalConcentrations,
-            ...result,
-            timestamp: new Date().toISOString(),
-        };
-        this.samples.push(sample);
-        this.updateDashboard();
-        this.showToast("success", `Sample added (HMPI: ${Math.round(result.hmpi * 100)})`);
-        document.getElementById("manual-form").reset();
+    if (!this.validateMetalData(metalConcentrations)) {
+        this.showToast("error", "Please enter valid metal concentrations");
+        return;
     }
+
+    const result = this.calculateHMPI(metalConcentrations);
+    const sample = {
+        id: Date.now(), // Temporary ID for the frontend
+        name: formData.get("sampleName") || `Sample ${this.samples.length + 1}`,
+        latitude: formData.get("latitude") ? parseFloat(formData.get("latitude")) : null,
+        longitude: formData.get("longitude") ? parseFloat(formData.get("longitude")) : null,
+        metals: metalConcentrations,
+        ...result,
+        timestamp: new Date().toISOString(),
+    };
+
+    // Add the sample to the UI immediately for a responsive feel
+    this.samples.push(sample);
+    this.updateDashboard();
+
+    // Now, save the sample to the backend
+    const token = localStorage.getItem("hmpi-token");
+    if (token) {
+        try {
+            await this.addSample(sample, token);
+            this.showToast("success", `Sample added and saved (HMPI: ${Math.round(result.hmpi * 100)})`);
+        } catch (error) {
+            console.error("Backend save failed:", error);
+            this.showToast("error", "Failed to save sample to the server.");
+            // If the save fails, remove the sample from the UI to avoid inconsistency
+            this.samples = this.samples.filter(s => s.id !== sample.id);
+            this.updateDashboard();
+        }
+    } else {
+       this.showToast("warning", "Sample added locally but you are not logged in.");
+    }
+
+    document.getElementById("manual-form").reset();
+}
 
     validateMetalData(metals) {
         return Object.values(metals).some(value => !isNaN(value) && value > 0);
@@ -501,33 +544,42 @@ async handleManualSubmit() {
         return data;
     }
 
-    processBulkData(data) {
-        this.samples = data.map((item, index) => {
-            const metalConcentrations = {};
-            ["cd", "pb", "cr", "ni", "cu", "zn", "fe", "mn"].forEach(metal => {
-                metalConcentrations[metal] = parseFloat(item[metal]) || 0;
-            });
+    async processBulkData(data) {
+    const newSamples = data.map((item, index) => {
+        // ... your existing mapping logic ...
+        const metalConcentrations = {};
+        ["cd", "pb", "cr", "ni", "cu", "zn", "fe", "mn"].forEach(metal => {
+            metalConcentrations[metal] = parseFloat(item[metal]) || 0;
+        });
 
-            if (!this.validateMetalData(metalConcentrations)) return null;
+        if (!this.validateMetalData(metalConcentrations)) return null;
 
-            const result = this.calculateHMPI(metalConcentrations);
-            const latitude = parseFloat(item.latitude);
-            const longitude = parseFloat(item.longitude);
+        const result = this.calculateHMPI(metalConcentrations);
+        const latitude = parseFloat(item.latitude);
+        const longitude = parseFloat(item.longitude);
 
-            return {
-                id: Date.now() + index,
-                name: item.name || item.sampleName || `Sample ${index + 1}`,
-                latitude: !isNaN(latitude) ? latitude : null,
-                longitude: !isNaN(longitude) ? longitude : null,
-                metals: metalConcentrations,
-                ...result,
-                timestamp: new Date().toISOString(),
-            };
-        }).filter(Boolean);
+        return {
+            id: Date.now() + index,
+            name: item.name || item.sampleName || `Sample ${this.samples.length + index + 1}`,
+            latitude: !isNaN(latitude) ? latitude : null,
+            longitude: !isNaN(longitude) ? longitude : null,
+            metals: metalConcentrations,
+            ...result,
+            timestamp: new Date().toISOString(),
+        };
+    }).filter(Boolean);
 
-        this.updateDashboard();
+    // Adds new samples instead of replacing the old ones
+    this.samples = this.samples.concat(newSamples);
+    this.updateDashboard();
+
+    // Also save these new samples to the backend
+    const token = localStorage.getItem("hmpi-token");
+    if (token) {
+        // Use Promise.all to send all requests in parallel for better performance
+        await Promise.all(newSamples.map(sample => this.addSample(sample, token)));
     }
-
+}
     updateDashboard() {
         this.updateSummaryCards()
         this.updateResultsTable()
